@@ -8,6 +8,7 @@ Subcommands
   serve    --script S [--port] [--view]     run the player server + page (127.0.0.1 only)
   amend    --script S --patch P             apply a patch -> next version of the script + change log
   ctl      CMD [...]                        control a running player from the command line (source "cli")
+  generate --project P [--request F]       write a new walk with Codex CLI or Claude Code (walk_generator.py)
 
 Python 3.10+ standard library only. ffprobe (ffmpeg) is used when present: for exact audio durations and to
 convert spoken questions. The Azure key is read from KEY_FILE at use time and is never printed, logged or
@@ -2065,6 +2066,8 @@ def main(argv=None):
     # CODEWALK_URL (also used by mcp_server.py) points ctl at another player, e.g. a test server
     c.add_argument("--url", default=os.environ.get("CODEWALK_URL") or f"http://127.0.0.1:{DEFAULT_PORT}/")
     c.set_defaults(fn=cmd_ctl)
+    import walk_generator                                  # "New walk" from the command line (same prompt as the IDE plugin)
+    walk_generator.add_parser(sub)
     a = p.parse_args(argv)
     try:
         return a.fn(a)

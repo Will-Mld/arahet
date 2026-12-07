@@ -787,10 +787,16 @@ function onEvent(ev) {
       const c = ev.current, s = ev.state;
       if (!SNAPSHOT && c.audio && s && c.token === s.token && ['playing', 'paused'].includes(s.status) &&
           !s.resumeAt && !s.audioDone && (cur.kind !== 'phrase' || cur.token !== c.token || !audio.src)) {
-        playClip('phrase', c.token, c.audio, c.phrase.id, false, 0);
+        // A phrase "playing" whose sound no page has (Play or a goto reached the player before any page connected,
+        // e.g. an agent pressing Play within a second of Start): nothing else would ever play or end it, so this page
+        // plays it from its start; a browser that wants a click first says so (soundBlocked). Found live 7 Dec.
+        const orphan = s.status === 'playing' && !s.soundPage;
+        playClip('phrase', c.token, c.audio, c.phrase.id, orphan, 0);
         audio.playbackRate = s.rate || 1;
-        reconnectClip = true;   // restart this phrase, never a stale phrase or a spoken answer
-        $('role').hidden = false; $('role').textContent = mine(s) ? 'you were here · press Play to restart this phrase' : ELSEWHERE;
+        if (!orphan) {
+          reconnectClip = true;   // restart this phrase, never a stale phrase or a spoken answer
+          $('role').hidden = false; $('role').textContent = mine(s) ? 'you were here · press Play to restart this phrase' : ELSEWHERE;
+        }
       }
     }
     const rs = ev.state && ev.state.restored, role = $('role');

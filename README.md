@@ -68,6 +68,10 @@ Three windows work together:
 
 The agent needs nothing special for this: [README-r.md](README-r.md) tells it which commands to run.
 
+**Or everything inside IntelliJ IDEA:** the [Codewalk plugin](https://github.com/Will-Mld/idea-codewalk) plays walks in a tool window,
+with the editor following, a floating diagram, questions and new walks. Its **Open Sample Walk…** gives you the
+[starter kit](starter/README.md): a small project with a walk that plays at once, and how to get the other walks.
+
 ## Export
 
 A bundle holds one walk version, its diagrams, and a project reference pinned by commit and source-file checksums;
@@ -116,6 +120,11 @@ Clips made with a free key are for your own listening; publishing audio needs a 
 | `ignite` | Apache Ignite 2.17.0: the thin client, from the API to the cache and back | about 22 min |
 | `guide` | An interactive guide to the player | about 3 min, plus your tries |
 | `design` | The design of codewalk, through its own code | about 6 min |
+
+A new walk for any project: `python3 codewalk.py generate --project <dir> --request <request.md>` (Codex CLI or
+Claude Code writes it, then it is validated; `--print-prompt` shows the prompt first; `--java` and `--plantuml-jar`
+draw its diagrams). Requests:
+[starter/generate/](starter/generate/GENERAL.md).
 
 ## Requirements
 
