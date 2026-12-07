@@ -346,7 +346,7 @@ class Limits(Base):
             port = int(url.rsplit(":", 1)[1])
             for path, limit in (("/api/cmd", codewalk.MAX_JSON_BODY), ("/api/ask-audio", codewalk.MAX_AUDIO_BODY)):
                 with socket.create_connection(("127.0.0.1", port), timeout=3) as connection:
-                    connection.sendall(f"POST {path} HTTP/1.0\r\nX-Codewalk: 1\r\nContent-Length: {limit + 1}\r\n\r\n".encode())
+                    connection.sendall(f"POST {path} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nX-Codewalk: 1\r\nContent-Length: {limit + 1}\r\n\r\n".encode())
                     result = connection.recv(4096)
                 self.assertIn(b"413", result)
                 self.assertIn(b"Request too large", result)
@@ -356,8 +356,23 @@ class Limits(Base):
             port = int(url.rsplit(":", 1)[1])
             for headers in ("Content-Length: -1", "Content-Length: 1\r\nContent-Length: 2", "Transfer-Encoding: chunked"):
                 with socket.create_connection(("127.0.0.1", port), timeout=3) as connection:
-                    connection.sendall(f"POST /api/cmd HTTP/1.0\r\nX-Codewalk: 1\r\n{headers}\r\n\r\n".encode())
+                    connection.sendall(f"POST /api/cmd HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nX-Codewalk: 1\r\n{headers}\r\n\r\n".encode())
                     self.assertIn(b"400", connection.recv(4096))
+
+    def test_foreign_host_is_refused(self):
+        # DNS rebinding: a page that points its own name at 127.0.0.1 sends that name as the Host header
+        with self.server() as (_, url, _):
+            port = int(url.rsplit(":", 1)[1])
+            def status(request):
+                with socket.create_connection(("127.0.0.1", port), timeout=3) as connection:
+                    connection.sendall(request.encode())
+                    return connection.recv(4096).split(b"\r\n", 1)[0]
+            for host in (f"127.0.0.1:{port}", f"localhost:{port}", f"LOCALHOST:{port}"):
+                self.assertIn(b" 200 ", status(f"GET /api/state HTTP/1.0\r\nHost: {host}\r\n\r\n"), host)
+            for host in (f"evil.example:{port}", "127.0.0.1", f"127.0.0.1:{port + 1}", ""):
+                line = f"Host: {host}\r\n" if host else ""
+                self.assertIn(b" 403 ", status(f"GET /api/state HTTP/1.0\r\n{line}\r\n"), host)
+                self.assertIn(b" 403 ", status(f"POST /api/cmd HTTP/1.0\r\n{line}X-Codewalk: 1\r\nContent-Length: 2\r\n\r\n{{}}"), host)
 
     def test_slow_subscriber_is_evicted_without_blocking_other_subscribers(self):
         player = self.player()

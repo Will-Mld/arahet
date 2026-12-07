@@ -410,8 +410,8 @@
        ],
        "code": {
         "file": "codewalk.py",
-        "start": 1932,
-        "end": 1961,
+        "start": 1946,
+        "end": 1975,
         "anchor": "def apply_patch("
        }
       },
@@ -424,8 +424,8 @@
        ],
        "code": {
         "file": "codewalk.py",
-        "start": 1979,
-        "end": 2009,
+        "start": 1993,
+        "end": 2023,
         "anchor": "def amend("
        }
       },

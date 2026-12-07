@@ -1548,6 +1548,16 @@ def make_handler(player: Player):
         def log_message(self, *a):
             pass
 
+        def host_ok(self):
+            # DNS rebinding: a web page that points its own name at 127.0.0.1 sends that name as the Host header.
+            # The player only listens on 127.0.0.1, so it accepts only its own address.
+            host = (self.headers.get("Host") or "").strip().lower()
+            port = self.server.server_address[1]
+            if host in (f"127.0.0.1:{port}", f"localhost:{port}"):
+                return True
+            self.send_error(403, "unexpected Host")
+            return False
+
         def headers_and_body(self, data):
             # One socket write for finite responses: avoid a headers/body delayed-ACK round trip.
             headers = getattr(self, "_headers_buffer", [])
@@ -1565,6 +1575,8 @@ def make_handler(player: Player):
             self.headers_and_body(data)
 
         def do_GET(self):  # noqa: N802
+            if not self.host_ok():
+                return
             path = self.path.split("?")[0]
             if path == "/":
                 raw = PAGE.read_bytes()
@@ -1692,6 +1704,8 @@ def make_handler(player: Player):
                     player.emit({"type": "sound-page", "source": "page-closed"})
 
         def do_POST(self):  # noqa: N802
+            if not self.host_ok():
+                return
             if self.headers.get(CTRL_HEADER) != "1":
                 self.send_json({"ok": False, "error": f"missing {CTRL_HEADER} header"}, 403)
                 return

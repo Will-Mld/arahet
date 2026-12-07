@@ -231,7 +231,7 @@ class ReviewFixes(unittest.TestCase):
         # Check the server wire contract independently of the Windows urllib reader.
         port = int(url.rsplit(":", 1)[1])
         with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
-            connection.sendall(f"GET {path} HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".encode())
+            connection.sendall(f"GET {path} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n".encode())
             data = bytearray()
             while True:
                 try:

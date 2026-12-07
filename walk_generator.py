@@ -172,7 +172,8 @@ def render(java: str, plantuml_jar: str, walk_dir: Path) -> str:
     if not todo:
         return "diagrams up to date"
     try:
-        r = subprocess.run([java, "-Xmx512m", "-Djava.awt.headless=true", "-jar", plantuml_jar, "-tsvg", "-o", "svg", *todo],
+        # SANDBOX: the agent-written diagrams may not include local files or URLs (PlantUML's own library still works)
+        r = subprocess.run([java, "-Xmx512m", "-Djava.awt.headless=true", "-DPLANTUML_SECURITY_PROFILE=SANDBOX", "-jar", plantuml_jar, "-tsvg", "-o", "svg", *todo],
                            cwd=assets, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
     except subprocess.TimeoutExpired:
         return "rendering timed out"
