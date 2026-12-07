@@ -159,27 +159,36 @@ def command(kind: str, exe: str, model: str | None, effort: str | None, project:
     return cmd
 
 
-def render(java: str, plantuml_jar: str, walk_dir: Path) -> str:
-    """PlantUML sources (assets/*.puml) -> assets/svg/, for missing or older SVGs; as the plugin's WalkGenerator.render."""
+def render(java: str, plantuml_jar: str, walk_dir: Path) -> tuple[bool, str]:
+    """Every PlantUML source (assets/*.puml) -> assets/svg/; as the plugin's WalkGenerator.render. Returns (ok, note).
+
+    Every diagram, also those the agent drew itself: for a broken diagram (or a refused include) PlantUML still writes
+    an SVG, which shows the error, and exits 200. Such a walk would validate, so this is not ok."""
     assets = walk_dir / "assets"
-    if not assets.is_dir():
-        return "no diagram sources"
-    todo = []
-    for f in sorted(assets.glob("*.puml")):
-        svg = assets / "svg" / (f.stem + ".svg")
-        if not svg.is_file() or svg.stat().st_mtime < f.stat().st_mtime:
-            todo.append(str(f))
+    todo = sorted(str(f) for f in assets.glob("*.puml")) if assets.is_dir() else []
     if not todo:
-        return "diagrams up to date"
+        return True, "no diagram sources"
     try:
         # SANDBOX: the agent-written diagrams may not include local files or URLs (PlantUML's own library still works)
         r = subprocess.run([java, "-Xmx512m", "-Djava.awt.headless=true", "-DPLANTUML_SECURITY_PROFILE=SANDBOX", "-jar", plantuml_jar, "-tsvg", "-o", "svg", *todo],
-                           cwd=assets, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
+                           cwd=assets, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, encoding="utf-8", errors="replace", timeout=180)
     except subprocess.TimeoutExpired:
-        return "rendering timed out"
+        return False, "rendering timed out"
     except OSError as e:
-        return f"rendering failed: {e}"
-    return f"rendered {len(todo)} diagram(s)" + ("" if r.returncode == 0 else f" (PlantUML exit {r.returncode})")
+        return False, f"rendering failed: {e}"
+    if r.returncode == 0:
+        return True, f"rendered {len(todo)} diagram(s)"
+    return False, plantuml_errors(r.stdout, r.returncode)
+
+
+def plantuml_errors(output: str | None, code: int) -> str:
+    """PlantUML prints "Error line 3 in file: <path>" for each diagram it could not draw."""
+    bad = []
+    for line, path in re.findall(r"Error line (\d+) in file: (.+)", output or ""):
+        name = re.split(r"[\\/]", path.strip())[-1]
+        bad.append(f"{name} (line {line})")
+    return "PlantUML found errors in " + ", ".join(bad) if bad else f"PlantUML could not draw every diagram (exit {code})"
 
 
 def run(a) -> int:
@@ -233,15 +242,20 @@ def run(a) -> int:
     if r.returncode != 0 or not walk_file.is_file():
         print(f"{kind} ended with code {r.returncode}; no walk at {walk_file}. See the log.", file=sys.stderr)
         return 1
+    drawn = True
     if plantuml:
-        print("Diagrams: " + render(a.java, a.plantuml_jar, target), flush=True)
+        drawn, note = render(a.java, a.plantuml_jar, target)
+        print("Diagrams: " + note, flush=True)
     v = subprocess.run([sys.executable, "-X", "utf8", "-E", "-s", "-B", str(engine / "codewalk.py"), "validate",
                         "--script", str(walk_file), "--project-root", str(project)],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     print(v.stdout[-1500:])
     if v.returncode != 0:
         print(f"The walk is in {target} but did not validate: fix it (or move the folder away to generate again).", file=sys.stderr)
-    return 0 if v.returncode == 0 else 1
+    if not drawn:
+        print(f"The walk is in {target} but PlantUML could not draw all of its diagrams (see above; such an SVG shows the "
+              f"error): fix those .puml files in {target / 'assets'} and render them again.", file=sys.stderr)
+    return 0 if v.returncode == 0 and drawn else 1
 
 
 def add_parser(sub) -> None:
