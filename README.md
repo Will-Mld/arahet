@@ -145,7 +145,7 @@ copy for your own noncommercial use: change the player and the page, adapt the p
 of your own projects. You may not
 distribute it, publish changed versions, or use it commercially without a separate license from the author.
 
-Pull requests are not accepted. Issues and feedback are welcome.
+Pull requests are not accepted. Issues and feedback are welcome; contact: molodchw@gmail.com.
 
 The example walks describe MarketStore (Apache-2.0, by Alpaca) and Apache Ignite (Apache-2.0, by the Apache Software
 Foundation). Their source code is not part of this repository; codewalk is not affiliated with or endorsed by
