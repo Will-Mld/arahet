@@ -101,5 +101,29 @@ class Run(unittest.TestCase):
         self.assertIn("Diagrams: rendered 1 diagram(s)", out)
 
 
+class CommandLine(unittest.TestCase):
+    """The agent's command line and its own PlantUML call, as in the plugin (review E3, F2)."""
+
+    def test_cmd_programs_start_with_call_so_spaced_paths_work(self):
+        exe = r"C:\Users\John Smith\AppData\Roaming\npm\codex.cmd"
+        cmd = walk_generator.command("codex", exe, None, "high", Path(r"C:\My Projects\x"), Path(r"C:\Users\John Smith\t\o.txt"))
+        self.assertEqual(cmd[:5], ["cmd.exe", "/d", "/c", "call", exe])
+        self.assertIn("model_reasoning_effort=high", cmd)
+        self.assertEqual(walk_generator.command("codex", "codex.exe", None, None, Path("/p"), Path("/o"))[0], "codex.exe")
+        with self.assertRaises(ValueError):                      # call reads the line twice: no % in the program path
+            walk_generator.command("codex", r"C:\100%\codex.cmd", None, None, Path("/p"), Path("/o"))
+        with self.assertRaises(ValueError):                      # unquoted (no spaces), & would split the command line
+            walk_generator.command("codex", r"C:\tools&archive\codex.cmd", None, None, Path("/p"), Path("/o"))
+        with self.assertRaises(ValueError):
+            walk_generator.command("claude", r"C:\n\claude.cmd", "x&calc", None, Path("/p"), Path("/o"))
+
+    def test_the_agents_plantuml_call_quotes_its_java_options_and_uses_sandbox(self):
+        p = walk_generator.prompt("Draw (`java -jar plantuml.jar -tsvg -o svg assets/*.puml`).", None, project_root=r"C:\p",
+                                  engine_dir=r"C:\e", python="py", walk_name="tour", purpose=None, depth=None, plan=None,
+                                  java=r"C:\Program Files\Java\bin\java.exe", plantuml_jar=r"C:\e\plantuml.jar")
+        self.assertIn('"-Djava.awt.headless=true" "-DPLANTUML_SECURITY_PROFILE=SANDBOX" -jar', p)
+        self.assertNotIn(" -Djava.awt.headless=true ", p)          # never unquoted: PowerShell splits it at the dot
+
+
 if __name__ == "__main__":
     unittest.main()

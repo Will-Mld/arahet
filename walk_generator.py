@@ -68,6 +68,18 @@ def _quote(s: str) -> str:
     return '"' + s + '"' if " " in s else s
 
 
+# The Java options in the agent's own PlantUML command, quoted: Windows PowerShell (where Codex runs commands) splits an
+# unquoted -Djava.awt.headless=true at the first dot ("Could not find or load main class .awt.headless=true"). Quotes are
+# fine in PowerShell, cmd.exe and sh. SANDBOX as in render(): no local includes or URLs. As the plugin's WalkGenerator.
+RENDER_OPTIONS = '"-Djava.awt.headless=true" "-DPLANTUML_SECURITY_PROFILE=SANDBOX"'
+
+# How a .cmd/.bat CLI is started (as the plugin's AnswerCli.CMD_PREFIX). /d: no AutoRun commands; "call": the command line
+# never starts with a quote. With a plain "cmd.exe /c", a quoted program path plus any other quoted argument (both have
+# spaces when the Windows user name has one) makes cmd.exe strip the first and the last quote and fail. call reads the
+# line a second time, which is safe because check_cmd_safe refuses % ^ and quotes.
+CMD_PREFIX = ["cmd.exe", "/d", "/c", "call"]
+
+
 def _call(command_line: str) -> str:
     return "& " + command_line if WINDOWS and command_line.startswith('"') else command_line
 
@@ -102,7 +114,7 @@ def prompt(template: str, addendum: str | None, *, project_root: str, engine_dir
     if plantuml_jar is None or java is None:
         render = "PlantUML is not available on this machine: write the .puml sources, leave `svg` out of `diagrams`, and say so in your report."
     else:
-        render = ("Render diagrams with: " + _call(_quote(java) + " -Djava.awt.headless=true -jar " + _quote(plantuml_jar)
+        render = ("Render diagrams with: " + _call(_quote(java) + " " + RENDER_OPTIONS + " -jar " + _quote(plantuml_jar)
                   + f" -tsvg -o svg walks/{walk_name}/assets/*.puml") + "  (run it in the project root).")
     p = p.replace("(`java -jar plantuml.jar -tsvg -o svg assets/*.puml`)", "(see \"This machine\" below)")
     out = [p, "\n\n---\n\n## This machine (filled in by Codewalk)\n",
@@ -133,14 +145,19 @@ CMD_UNSAFE = re.compile(r'["%!^&|<>\x00-\x1f\x7f]')
 
 def check_cmd_safe(cmd: list[str]) -> None:
     """cmd.exe re-reads its command line: refuse what it would interpret (as the plugin's AnswerCli.checkCmdSafe)."""
-    for arg in cmd[3:]:
+    # The program path too: list2cmdline leaves a path without spaces unquoted, so & | < > in it would split the
+    # command line, and "call" reads the line a second time (% ^). As the plugin's AnswerCli.checkCmdSafe.
+    exe = cmd[len(CMD_PREFIX)]
+    if CMD_UNSAFE.search(exe):
+        raise ValueError(f'The program path "{exe}" can\'t be run through cmd.exe: avoid " % ! ^ & | < > in it')
+    for arg in cmd[len(CMD_PREFIX) + 1:]:
         if not arg or CMD_UNSAFE.search(arg):
             raise ValueError(f'"{arg}" can\'t be passed safely to a .cmd program: avoid " % ! ^ & | < > (or give --exe the .exe)')
 
 
 def command(kind: str, exe: str, model: str | None, effort: str | None, project: Path, last_message: Path) -> list[str]:
     """The agent CLI command line (the prompt goes in on stdin), as the plugin's WalkGenerator.command builds it."""
-    cmd = ["cmd.exe", "/c", exe] if exe.lower().endswith((".cmd", ".bat")) else [exe]
+    cmd = [*CMD_PREFIX, exe] if exe.lower().endswith((".cmd", ".bat")) else [exe]
     if kind == "claude":
         cmd += ["-p", "--output-format", "text", "--permission-mode", "acceptEdits",
                 "--tools", "Read,Grep,Glob,Write,Edit", "--allowedTools", "Read,Grep,Glob,Write,Edit",
