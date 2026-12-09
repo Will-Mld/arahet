@@ -507,7 +507,7 @@
       },
       {
        "id": "x.p32",
-       "text": "Integration with the Rational Unified Process cycle lets walks follow its phases and artefacts.",
+       "text": "Integration with the Rational Unified Process cycle lets walks follow its phases and artifacts.",
        "diagram": "d6-next",
        "diagramComponents": [
         "rup"

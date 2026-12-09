@@ -53,14 +53,14 @@ Classify each phrase as correct, wrong, misleading, unsupported, or planned/non-
 |---|---|---|---|
 | B1 | Design document presented as the implementation | Find the code. Check the document's date against the version walked. | read-committed visibility; owner detected by PID; WAL state table |
 | B2 | README "limitations" or "currently" statements | Find the code that implements or removes the limitation. | "a replica connects only at start" (it retries) |
-| B3 | Stale code comments | Trust variable names and behaviour over comments. | a comment says "writing our PID", but the code writes an instance ID |
+| B3 | Stale code comments | Trust variable names and behavior over comments. | a comment says "writing our PID", but the code writes an instance ID |
 | B4 | Guarantees: always, only, refuses, read-only, durable, atomic | List every entry point and caller; check each one. | HTTP writes guarded, gRPC Write not |
 | B5 | Main branch stated as the rule | Read the whole function: special cases, early returns, error paths. | the 1D index formula; `RequestFlush` returning early |
 | B6 | State machines and diagrams | Map each state and transition to the call that writes it. | shutdown writes no WAL status |
 | B7 | Reused content | Re-check phrases and diagrams that came from another walk or an earlier version. | one wrong diagram in three walks |
 | B8 | Guesses written as fact | Words like usual, always, exactly, same, in this order, built with. | "the usual cause", "the toolchain it was built with" |
-| B9 | Pointer near the claim, not at it | The range must contain the behaviour named, up to its last line. | `readForward` shown for "reading backward"; a range ending one line before the slot write it describes |
-| B10 | Names and comments read as behaviour | Function or flag names are not specifications. | Queryable "gates queries" |
+| B9 | Pointer near the claim, not at it | The range must contain the behavior named, up to its last line. | `readForward` shown for "reading backward"; a range ending one line before the slot write it describes |
+| B10 | Names and comments read as behavior | Function or flag names are not specifications. | Queryable "gates queries" |
 | B11 | Facts in diagram labels | Treat every label that states a field, format, size or order as a claim; find its code. | a box listing "Epoch seconds + Nanoseconds" for stored records that hold neither |
 | B12 | Text written by a fix | Check corrected sentences and labels against the code, not only that the old finding is gone. | that same label, introduced by the previous round of fixes |
 
@@ -92,7 +92,7 @@ Is each of these explained, or explicitly marked as out of scope?
 | Impact | Meaning |
 |---|---|
 | High | Wrong expectations about guarantees people rely on: durability, consistency, security, ownership. |
-| Medium | Recovery, edge cases and behaviour that surprises an operator or a developer making a change. |
+| Medium | Recovery, edge cases and behavior that surprises an operator or a developer making a change. |
 | Low | Detail, naming, build trivia, wording, presentation. |
 
 A walk ships only with no finding that is plainly false with high or medium impact, and with every high-impact

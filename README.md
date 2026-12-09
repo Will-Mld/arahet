@@ -76,7 +76,7 @@ with the editor following, a floating diagram, questions and new walks. Its **Op
 
 A bundle holds one walk version, its diagrams, and a project reference pinned by commit and source-file checksums;
 local-only projects need a matching `--project-root` when played. It contains no audio and no source code by default.
-`--with-code` adds whole referenced files only for recognised Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause or ISC
+`--with-code` adds whole referenced files only for recognized Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause or ISC
 licenses, with the license, NOTICE if present, and attribution; other licenses produce a reference bundle
 (`--strict` refuses instead). Existing output files are never overwritten.
 

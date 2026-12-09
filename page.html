@@ -1014,11 +1014,11 @@ async function startTalk(mode = 'ask') {
       stream.getTracks().forEach(t => t.stop());
       const blob = new Blob(chunks, {type: rec.mimeType || 'audio/webm'});
       const out = mode === 'note' ? $('dmsg') : $('msg');
-      out.textContent = 'Recognising…';
+      out.textContent = 'Recognizing…';
       const r = await fetch(mode === 'note' ? '/api/stt' : '/api/ask-audio', {method: 'POST',
         headers: {'X-Codewalk': '1', 'X-Source': 'voice', 'Content-Type': blob.type}, body: blob})
         .then(r => r.json()).catch(e => ({ok: false, error: String(e)}));
-      out.textContent = r.ok ? '' : (r.error || 'not recognised');
+      out.textContent = r.ok ? '' : (r.error || 'not recognized');
       if (mode === 'note' && r.ok) { $('dnote').value = ($('dnote').value.trim() + ' ' + r.text).trim(); updateDiscussSend(); }
     };
     rec.start(); (mode === 'note' ? $('dTalk') : $('talk')).classList.add('rec');

@@ -21,7 +21,7 @@ second review, of the corrected walk: 12 findings, one of them a false diagram l
    Write the phrases from the ledger. When you shorten for the listener, never drop a limit that changes whether the
    sentence is true.
 2. **The code of this version is the authority.** Design notes, READMEs, code comments, tickets and commit messages
-   are claims to verify, not facts. Confirm every statement about behaviour in the code. If only a document says it,
+   are claims to verify, not facts. Confirm every statement about behavior in the code. If only a document says it,
    say so ("the design note says..."), and where the code differs, say what the code does.
 3. **Read the whole unit.** Read a function including its early returns, special cases and error paths. Read a
    document section including the paragraphs after the claim, because caveats follow claims.
@@ -32,7 +32,7 @@ second review, of the corrected walk: 12 findings, one of them a false diagram l
    field, a stale comment, a TODO in the critical path) is a finding to narrate, not noise to smooth over.
 6. **Diagrams say where they come from.** Put the source (code, or the design document and its date) in the
    diagram's title or a note. Every state, transition and arrow must map to code: for a state machine, find the call
-   that writes each state. A diagram drawn from a document is labelled as design, or corrected to the code.
+   that writes each state. A diagram drawn from a document is labeled as design, or corrected to the code.
 7. **Re-check whatever you reuse.** When a phrase or a diagram moves into another walk (a tour, a merge, a demo cut),
    check it again against the code before it ships.
 8. **No guesses as facts.** "Usually", "always", "exactly", "the same", "in this order", "built with" need evidence.

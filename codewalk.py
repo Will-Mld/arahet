@@ -598,7 +598,7 @@ class Player:
         self.root_override = root_override  # --project-root: where the walked project is on this machine
         self.auto_continue = auto_continue  # --view: skip planned pauses and chapter ends
         self.cur_role = "walk"
-        self.ide_follow = ide_follow        # safe: move IDEA only while IDEA is in front; always: old behaviour
+        self.ide_follow = ide_follow        # safe: move IDEA only while IDEA is in front; always: old behavior
         self.focus: FocusWatcher | None = None
         self.pending_nav: dict | None = None
         self.ide_start = "ask"              # if IDEA is closed: ask (button) | auto (start once when first needed) | never
@@ -1769,7 +1769,7 @@ def make_handler(player: Player):
                     r = stt(body)
                     player.trace("stt", source=source, **r)
                     if not r["text"]:
-                        self.send_json({"ok": False, "error": "nothing recognised", "stt": r})
+                        self.send_json({"ok": False, "error": "nothing recognized", "stt": r})
                     else:
                         self.send_json(player.ask(r["text"], source, r))
                 elif path == "/api/stt":
@@ -1779,7 +1779,7 @@ def make_handler(player: Player):
                     r = stt(body)
                     player.trace("stt", source="note", **r)
                     self.send_json({"ok": bool(r["text"]), "text": r["text"], "stt": r,
-                                    **({} if r["text"] else {"error": "nothing recognised"})})
+                                    **({} if r["text"] else {"error": "nothing recognized"})})
                 else:
                     self.send_json({"ok": False, "error": "not found"}, 404)
             except consent.Required as e:
