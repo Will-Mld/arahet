@@ -133,8 +133,8 @@
        ],
        "code": {
         "file": "page.html",
-        "start": 845,
-        "end": 848,
+        "start": 860,
+        "end": 863,
         "anchor": "case 'pause': if (cur.kind"
        }
       },

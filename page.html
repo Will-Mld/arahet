@@ -237,6 +237,7 @@ audio.preservesPitch = true;
 let cur = {kind: null, token: null, phraseId: null, startedReported: false, startedAt: 0};
 let state = {}, outline = null, questions = new Map();
 let reconnectClip = false;   // a fresh page restores the phrase, then waits for an explicit Play gesture
+let phraseClip = null;       // the current phrase's clip {token, url, phraseId, at}: a spoken answer takes the audio element, Play needs the phrase back
 let consentPending = null;
 function askClaudeConsent() {
   if (!state.claudeAvailable) return Promise.resolve();
@@ -269,6 +270,8 @@ audio.addEventListener('error', () => report('audio-error'));
 
 function playClip(kind, token, url, phraseId, autoplay, startAt) {
   reconnectClip = false;
+  if (kind === 'phrase') phraseClip = {token, url, phraseId, at: startAt || 0};
+  else if (phraseClip && cur.kind === 'phrase' && cur.token === phraseClip.token) phraseClip.at = audio.currentTime || phraseClip.at;   // where the phrase stopped
   cur = {kind, token, phraseId, startedReported: false, startedAt: 0};
   audio.src = url;
   audio.playbackRate = state.rate || 1;
@@ -276,6 +279,17 @@ function playClip(kind, token, url, phraseId, autoplay, startAt) {
   if (startAt > 0) {
     audio.addEventListener('loadedmetadata', () => { audio.currentTime = Math.min(startAt, Math.max(0, audio.duration - 0.2)); go(); }, {once: true});
   } else go();
+}
+// Play after a pause. After a spoken answer the audio element still holds the answer: load the phrase again and go on from
+// its place (it used to stay "playing" without sound, for good). A phrase already heard to its end (audioDone) is not
+// repeated; the player moves on by itself.
+function resumePhrase(s) {
+  if (!mine(s)) return;
+  if (cur.kind === 'phrase') {
+    if (audio.src && !audio.ended) { const t = cur.token; audio.play().catch(e => soundBlocked(t, e)); }
+  } else if (phraseClip && phraseClip.token === s.token && !s.audioDone) {
+    playClip('phrase', phraseClip.token, phraseClip.url, phraseClip.phraseId, true, phraseClip.at);
+  }
 }
 // Browsers refuse sound that does not follow a click in the page, e.g. when Play came from the command line or an
 // agent before anyone clicked here: show Play again, so the next click starts this phrase inside the gesture.
@@ -785,6 +799,7 @@ function onEvent(ev) {
         if (new URLSearchParams(location.search).get('full') === '1') openOverlay();   // used for screenshots
       });
       const c = ev.current, s = ev.state;
+      if (c.audio && s && c.token === s.token && (!phraseClip || phraseClip.token !== c.token)) phraseClip = {token: c.token, url: c.audio, phraseId: c.phrase.id, at: 0};   // a page opened during an answer
       if (!SNAPSHOT && c.audio && s && c.token === s.token && ['playing', 'paused'].includes(s.status) &&
           !s.resumeAt && !s.audioDone && (cur.kind !== 'phrase' || cur.token !== c.token || !audio.src)) {
         // A phrase "playing" whose sound no page has (Play or a goto reached the player before any page connected,
@@ -819,7 +834,7 @@ function onEvent(ev) {
       role.hidden = !(ev.role === 'correction' || ev.role === 'resume' || ev.role === 'return');
       role.textContent = ev.role === 'correction' ? 'corrected phrase' : 'resumed';
       if (ev.audio) playClip('phrase', ev.token, ev.audio, ev.phrase.id, ev.state.status === 'playing' && mine(ev.state), ev.startAt || 0);
-      else { audio.pause(); cur = {kind:null, token:ev.token, phraseId:ev.phrase.id}; }
+      else { audio.pause(); phraseClip = null; cur = {kind:null, token:ev.token, phraseId:ev.phrase.id}; }
       if (ev.state.status === 'playing' && !mine(ev.state)) { reconnectClip = true; setState(state); role.hidden = false; role.textContent = ELSEWHERE; }
       break;
     }
@@ -843,7 +858,7 @@ function onEvent(ev) {
       if (!audio.paused) audio.pause();
       break;
     case 'pause': if (cur.kind === 'phrase') audio.pause(); break;
-    case 'resume': if (mine(ev.state) && cur.kind === 'phrase' && audio.src && !audio.ended) { const t = cur.token; audio.play().catch(e => soundBlocked(t, e)); } break;
+    case 'resume': resumePhrase(ev.state); break;
     case 'settings': audio.playbackRate = ev.state.rate; break;
     case 'question-update': renderQuestion(ev.question); break;
     case 'question':
