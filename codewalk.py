@@ -38,6 +38,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from xml.sax.saxutils import escape
 import walk_schema
+import walk_share
 import consent
 import secrets
 import ipaddress
@@ -347,6 +348,14 @@ class Throttle:
     def __init__(self, limit=18, window=60.0):
         self.limit, self.window, self.times, self.lock = limit, window, deque(), threading.Lock()
 
+    def seconds_for(self, phrases: int, each: float = 2.0) -> int:
+        """How long it takes to record this many phrases one after the other: ``limit`` per ``window``, and about ``each`` seconds
+        for a phrase itself (75 phrases: 246 s; a real export took 247 s). The one place that knows; a dialog only words it."""
+        if phrases <= 0:
+            return 0
+        rounds = -(-phrases // self.limit)
+        return round((rounds - 1) * self.window + (phrases - (rounds - 1) * self.limit) * each)
+
     def acquire(self):
         with self.lock:
             while True:
@@ -375,18 +384,27 @@ def audio_duration(path: Path) -> float:
     return round(path.stat().st_size / 6000, 3)
 
 
+def caption_seconds(text: str) -> float:
+    """How long a phrase without a clip stays, at speed 1."""
+    return max(3.0, len(text.split()) / 2.5)
+
+
+def clip_key(text: str, voice: str) -> str:
+    return hashlib.sha256(f"{voice}\n{text}".encode("utf-8")).hexdigest()[:24]
+
+
 def clip_paths(text: str, voice: str) -> tuple[Path, Path]:
     """Where the clip of this text in this voice is kept (mp3, meta). The same text and voice reuse one clip."""
-    key = hashlib.sha256(f"{voice}\n{text}".encode("utf-8")).hexdigest()[:24]
+    key = clip_key(text, voice)
     return CACHE / f"{key}.mp3", CACHE / f"{key}.json"
 
 
-def tts(text: str, voice: str) -> tuple[Path, dict]:
-    """Return (mp3 path, meta). Cached by voice+text."""
+def tts(text: str, voice: str, fresh: bool = False) -> tuple[Path, dict]:
+    """Return (mp3 path, meta). Cached by voice+text; ``fresh`` records it again (another key, say)."""
     consent.require_azure()
     mp3, meta_p = clip_paths(text, voice)
     with TTS_LOCK:
-        if mp3.exists() and meta_p.exists():
+        if not fresh and mp3.exists() and meta_p.exists():
             return mp3, {**json.loads(meta_p.read_text(encoding="utf-8")), "cached": True}
         CACHE.mkdir(parents=True, exist_ok=True)
         skey, region = speech_creds()
@@ -612,6 +630,9 @@ class Player:
         self.sub_pages: dict[int, str] = {}   # id(queue) -> page id of that open page
         self.sound_page: str | None = None    # the one page that plays the sound: where the user clicked last
         self.trace_f = open(run_dir / "trace.jsonl", "a", encoding="utf-8")
+        self.sound = True                   # the voice, on or off (M): off shows the text for its reading time
+        self.resay = False                  # voice switched on while paused: Play says the phrase from its start
+        self.heard = (0.0, None)            # how far the current clip has played: seconds, and since when it runs
         self.set_script(script, script_path)
         self.idx, self.status, self.token = 0, "idle", 0
         self.voice, self.rate = voice, rate
@@ -646,6 +667,7 @@ class Player:
         self.script_path = script_path
         self.version = int(script.get("version", 1))
         self.sha = hashlib.sha256(script_path.read_bytes()).hexdigest()[:16] if script_path else None
+        self.recordings = walk_share.load_recordings(script_path.parent if script_path else None)   # came with a shared walk
         root = self.root_override or script["project"]["root"]
         self.root_win = to_windows_path(root)
         self.root = win_to_wsl(root)
@@ -788,7 +810,7 @@ class Player:
                 "chapterIndex": ph["chapterIndex"], "chapters": len(self.script["chapters"]),
                 "itemIndex": self.item_index(self.idx), "items": len(self.item_starts),
                 "chapterTitle": ph["chapterTitle"], "itemTitle": ph["itemTitle"], "token": self.token,
-                "voice": self.voice, "rate": self.rate, "gapMs": self.gap_ms, "audioDone": self.audio_done,
+                "voice": self.voice, "sound": self.sound, "soundReady": self.can_speak(), "rate": self.rate, "gapMs": self.gap_ms, "audioDone": self.audio_done,
                 "openQuestions": sum(1 for q in self.questions if not q.get("answer")),
                 "pages": len(self.subs), "soundPage": self.sound_page, "scriptId": self.script.get("id"), "version": self.version,
                 "bookmark": self.bookmark.get("phraseId") if self.bookmark else None,
@@ -976,6 +998,54 @@ class Player:
     def chapter_first(self, ci: int) -> int:
         return next(i for i, p in enumerate(self.flat) if p["chapterIndex"] == ci)
 
+    def can_speak(self) -> bool:
+        return bool(self.recordings["clips"]) or consent.decision("azure") is True
+
+    def clip(self, text: str) -> tuple[Path | None, dict]:
+        """The spoken clip of a text, or (None, {}) for captions. A recording that came with the walk needs no Azure."""
+        if not self.sound:
+            return None, {}
+        recorded = self.recordings["clips"]
+        own = recorded.get(clip_key(text, self.voice))
+        if not own and consent.decision("azure") is True:
+            return tts(text, self.voice)
+        own = own or recorded.get(clip_key(text, self.recordings["voice"] or ""))
+        return (own["file"], own) if own else (None, {})
+
+    def start_caption(self, seconds: float):
+        """Called under the player lock: the current phrase ends after this reading time, not with a clip."""
+        self.caption_token, self.caption_remaining, self.caption_updated = self.token, seconds, time.monotonic()
+        if not self.caption_clock_started:
+            self.caption_clock_started = True
+            threading.Thread(target=self.caption_clock, daemon=True).start()
+
+    def set_sound(self, on: bool, source: str) -> dict:
+        """Voice on or off at any moment. Off: the phrase goes on as a caption from about the same place, and no text is
+        sent to Azure any more. On: the phrase is said from its start."""
+        with self.lock:
+            if on == self.sound:
+                return {"ok": True, "sound": on}
+            answering = self.status == "answering"
+        if answering and not on:
+            self.command("stop-answer", {}, source)
+        with self.lock:
+            self.sound, ev, st = on, self.last_phrase, self.status
+            speaking = bool(ev and ev.get("token") == self.token and not self.audio_done and st in ("playing", "paused"))
+            if speaking and not on and ev.get("audio"):
+                total, (at, since) = ev.get("audioDurationSec") or 0.0, self.heard
+                at += (time.monotonic() - since) * self.rate if since is not None and st == "playing" else 0.0
+                reading = caption_seconds(ev["phrase"]["text"])
+                left = max(1.0, reading * (1 - min(1.0, at / total))) if total else reading
+                self.last_phrase = {**ev, "audio": None, "audioDurationSec": None, "captionDurationSec": reading}
+                self.start_caption(left)
+            say = speaking and on and not ev.get("audio") and self.can_speak()
+            self.resay = bool(say and st == "paused")
+            idx, role = self.idx, self.cur_role
+        self.emit({"type": "settings", "source": source})
+        if say and st == "playing":
+            self.async_start(idx, source, 0.0, role)
+        return {"ok": True, "sound": on}
+
     def start_phrase(self, idx: int, source: str, nav: dict | None = None, start_at: float = 0.0,
                      role: str = "walk"):
         with self.lock:
@@ -983,12 +1053,14 @@ class Player:
             self.token += 1
             self.caption_token = None
             tok, self.status, self.audio_done = self.token, "playing", False
+            self.resume = None         # the walk goes on from here: a place saved by a reload is done with
+            self.resay, self.heard = False, (start_at, None)
             self.cur_role = role
             ph = self.flat[self.idx]
         if nav is None and ph.get("code") and self.ide:
             nav = self.nav_to(ph["code"])
         try:
-            mp3, meta = tts(ph["text"], self.voice) if consent.decision("azure") is True else (None, {})
+            mp3, meta = self.clip(ph["text"])
         except Exception as e:  # noqa: BLE001 - reported to the page and the trace
             with self.lock:
                 self.status = "paused"
@@ -997,28 +1069,25 @@ class Player:
         with self.lock:
             if tok != self.token:
                 return
+            if not self.sound:
+                mp3, meta = None, {}   # switched off while the clip was being made
             pub, did, dg = self.phrase_pub(ph)
             ev = {"type": "phrase", "token": tok, "phrase": pub, "audio": f"/audio/{mp3.stem}.mp3" if mp3 else None,
-                  "audioDurationSec": meta.get("durationSec"), "captionDurationSec": max(3.0,len(ph["text"].split())/2.5) if not mp3 else None,
+                  "audioDurationSec": meta.get("durationSec"), "captionDurationSec": caption_seconds(ph["text"]) if not mp3 else None,
                   "nav": nav, "source": source,
                   "startAt": round(start_at, 3), "role": role, "diagram": did if dg else None}
             self.last_phrase = ev
             self.restored = None
             self.emit(ev)
             if not mp3:
-                self.caption_token = tok
-                self.caption_remaining = ev["captionDurationSec"]
-                self.caption_updated = time.monotonic()
-                if not self.caption_clock_started:
-                    self.caption_clock_started = True
-                    threading.Thread(target=self.caption_clock, daemon=True).start()
+                self.start_caption(ev["captionDurationSec"])
         self.save_position(0.0)
 
     def update_caption_clock(self, now=None):
         """Called under the player lock, including just before pause/resume changes status."""
         now=time.monotonic() if now is None else now
         if self.caption_token==self.token and self.status=="playing":
-            self.caption_remaining=max(0.0,self.caption_remaining-(now-self.caption_updated))
+            self.caption_remaining=max(0.0,self.caption_remaining-(now-self.caption_updated)*self.rate)
         self.caption_updated=now
 
     def caption_clock(self):
@@ -1118,6 +1187,8 @@ class Player:
                 return
             if ev == "audio-started" and d.get("kind") == "phrase" and self.sound_page is None:
                 self.claim_sound(d.get("pageId"), "audio-started")
+            if d.get("kind") == "phrase" and ev in ("audio-started", "audio-resumed", "audio-paused"):
+                self.heard = (float(d.get("currentTime") or 0.0), None if ev == "audio-paused" else time.monotonic())
             if ev == "audio-paused" and self.status in ("paused", "discussing"):
                 pos = d.get("currentTime")
             else:
@@ -1189,13 +1260,16 @@ class Player:
             self.emit({"type": "settings", "source": source})
             return {"ok": True, "queued": [self.flat[i]["id"] for i in self.queue],
                     "skipped": [] if accept else [self.flat[i]["id"] for i in offered]}
-        if cmd in ("play", "continue") and (st == "discussing" or (st == "paused" and self.resume)):
+        # a reload leaves the place to go on from; at a chapter end it may be a new chapter, not the old next one
+        if cmd in ("play", "continue") and (st == "discussing" or (st in ("paused", "chapter-end") and self.resume)):
             return self.continue_after_discussion(source)
         if cmd == "play":
             if st == "idle" and self.restored and self.flat[idx]["id"] == self.restored["phraseId"]:
                 self.async_start(idx, source, self.restored["offset"], "resume")
             elif st in ("idle", "finished"):
                 self.async_start(0 if st == "finished" else idx, source)
+            elif st == "paused" and self.resay:
+                self.async_start(idx, source, 0.0, self.cur_role)
             elif st == "paused":
                 with self.lock:
                     self.status = "playing"
@@ -1252,6 +1326,11 @@ class Player:
                 self.rate = max(0.5, min(2.0, float(args.get("value", 1.0))))
             self.emit({"type": "settings", "source": source})
             return {"ok": True, "rate": self.rate}
+        if cmd == "sound":
+            v = str(args.get("value")).lower()
+            if v not in ("on", "off", "true", "false"):
+                return {"ok": False, "error": "sound must be on or off"}
+            return self.set_sound(v in ("on", "true"), source)
         if cmd == "voice":
             v = args.get("value")
             if v not in VOICES:
@@ -1515,7 +1594,7 @@ class Player:
             except (OSError, ValueError) as e:
                 return {"ok": False, "error": f"bad code pointer: {e}"}
         try:
-            mp3, meta = tts(text, self.voice) if consent.decision("azure") is True else (None, {})
+            mp3, meta = self.clip(text)
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": str(e)[:300]}
         nav = self.nav_to(code) if code and self.ide else None
@@ -1586,6 +1665,9 @@ def make_handler(player: Player):
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Cache-Control", "no-store")
+                # the page shows walks and drawings made by others: it loads nothing from anywhere but this player
+                self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+                                 "img-src 'self' data: blob:; media-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'")
                 self.headers_and_body(data)
             elif path == "/api/state":
                 self.send_json({"state": player.snapshot(), "outline": player.outline(),
@@ -1621,11 +1703,12 @@ def make_handler(player: Player):
                     player.trace("inbox-delivered", seq=rec["seq"], to=self.headers.get("X-Source") or "wait")
                     self.send_json({"ok": True, "record": rec})
             elif path.startswith("/audio/") and path.endswith(".mp3"):
-                if consent.decision("azure") is not True:
+                name = path[len("/audio/"):-4]
+                recorded = player.recordings["clips"].get(name)       # came with the walk: nothing goes to Azure
+                if not recorded and consent.decision("azure") is not True:
                     self.send_json({"ok": False, "error": "Narration is off until Azure consent is yes; captions still work."}, 403)
                     return
-                name = path[len("/audio/"):-4]
-                f = CACHE / f"{name}.mp3"
+                f = recorded["file"] if recorded else CACHE / f"{name}.mp3"
                 if not (len(name) == 24 and all(c in "0123456789abcdef" for c in name) and f.exists()):
                     self.send_error(404)
                     return
@@ -1846,7 +1929,6 @@ def cmd_serve(a):
             a.no_ide = True
         a.project_root = str(prepared["root"])
         a.voice = a.voice or prepared["manifest"]["voice"]
-    a.voice = a.voice or VOICES[0]
     if a.view:
         a.no_ide = True
     root = str(win_to_wsl(a.project_root).resolve()) if a.project_root else None
@@ -1857,9 +1939,11 @@ def cmd_serve(a):
         return 1
     run_dir = Path(a.run_dir) if a.run_dir else RUNS / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     run_dir.mkdir(parents=True, exist_ok=True)
-    player = Player(s, run_dir, a.voice, a.rate, not a.no_ide, Path(a.script).resolve(), a.ide_follow,
+    recorded = walk_share.load_recordings(Path(a.script).resolve().parent)["voice"]
+    player = Player(s, run_dir, a.voice or (recorded if recorded in VOICES else VOICES[0]), a.rate, not a.no_ide, Path(a.script).resolve(), a.ide_follow,
                     root_override=root, auto_continue=a.view or a.auto_continue)
     player.ide_start, player.ide_min_free_gb = a.ide_start, a.ide_min_free_gb
+    player.sound = a.sound != "off"
     player.claude_run_consent = a.answerer == "claude"
     player.answerer_disabled = a.answerer == "off"
     player.answerer = ("claude" if player.claude_run_consent or
@@ -1927,7 +2011,8 @@ def cmd_ctl(a):
         if getattr(a, k, None) is not None:
             args[k] = getattr(a, k)
     if a.script:
-        args["script"] = str(Path(a.script).resolve())
+        drive_path = os.name != "nt" and re.match(r"[A-Za-z]:[\\/]", a.script)      # from WSL to a player on Windows
+        args["script"] = a.script if drive_path else str(Path(a.script).resolve())
     r = post(a.url, "/api/cmd", {"cmd": a.cmd, "args": args, "source": a.source})
     print(json.dumps(r, indent=1, ensure_ascii=False))
     return 0 if r.get("ok") else 1
@@ -1948,7 +2033,7 @@ def apply_patch(raw: dict, patch: dict) -> dict:
     new = copy.deepcopy(raw)
     for op in patch["ops"]:
         kind = op["op"]
-        if kind in ("replace_text", "set_code", "delete", "insert_before", "insert_after"):
+        if kind in ("replace_text", "set_code", "set_diagram", "delete", "insert_before", "insert_after"):
             ch, it, lst, i = _find_phrase(new, op["phrase"])
             if kind == "replace_text":
                 lst[i]["text"] = op["text"]
@@ -1957,6 +2042,12 @@ def apply_patch(raw: dict, patch: dict) -> dict:
                     lst[i]["code"] = op["code"]
                 else:
                     lst[i].pop("code", None)
+            elif kind == "set_diagram":
+                for key in ("diagram", "diagramComponents", "diagramFocus"):
+                    if op.get(key):
+                        lst[i][key] = op[key]
+                    else:
+                        lst[i].pop(key, None)
             elif kind == "delete":
                 lst.pop(i)
                 if not lst:
@@ -1986,20 +2077,42 @@ def apply_patch(raw: dict, patch: dict) -> dict:
                 for it in ch["items"]:
                     if it["id"] == op["target"]:
                         it["title"] = op["title"]
+        elif kind == "add_diagram":
+            if op["diagram"] in new.setdefault("diagrams", {}):
+                raise ValueError(f"diagram {op['diagram']} exists; add it under a new id")
+            new["diagrams"][op["diagram"]] = {k: op[k] for k in ("title", "source", "svg") if op.get(k)}
         else:
             raise ValueError(f"unknown op {kind}")
     return new
 
 
-def amend(script_path: Path, patch_path: Path, out: Path | None = None) -> dict:
+def newest_version(script_path: Path, walk_id: str | None) -> int:
+    """The highest version of this walk (same id) in the script's folder."""
+    best = 0
+    for p in script_path.resolve().parent.glob("*.walk.json"):
+        try:
+            other = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(other, dict) and other.get("id") == walk_id:
+                best = max(best, int(other.get("version", 1)))
+        except (OSError, ValueError, TypeError):
+            continue
+    return best
+
+
+def amend(script_path: Path, patch_path: Path, out: Path | None = None, next_free: bool = False) -> dict:
+    """next_free: number the new version after the newest one in the folder (an older version is being changed)."""
     raw = json.loads(script_path.read_text(encoding="utf-8"))
     patch = json.loads(patch_path.read_text(encoding="utf-8"))
-    version = int(raw.get("version", 1))
+    parent = version = int(raw.get("version", 1))
+    if next_free:
+        version = max(version, newest_version(script_path, raw.get("id")))
     try:
         new = apply_patch(raw, patch)
-    except (KeyError, ValueError) as e:
+    except KeyError as e:
+        return {"status": "FAIL", "error": f"the patch lacks or names something unknown: {e.args[0] if e.args else e}"}
+    except (ValueError, TypeError, AttributeError) as e:
         return {"status": "FAIL", "error": str(e)}
-    new["version"], new["parentVersion"] = version + 1, version
+    new["version"], new["parentVersion"] = version + 1, parent
     if out is None:
         stem = re.sub(r"(?:\.v\d+)+$", "", script_path.name.removesuffix(".walk.json"))
         if version > 1 and re.fullmatch(r"v\d+", stem):
@@ -2009,14 +2122,18 @@ def amend(script_path: Path, patch_path: Path, out: Path | None = None) -> dict:
         return {"status": "FAIL", "error": f"{out} exists; amend never overwrites"}
     tmp = out.with_suffix(".tmp")
     tmp.write_text(json.dumps(new, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    v = validate(load_script(tmp), out.resolve().parent)
+    try:
+        v = validate(load_script(tmp), out.resolve().parent)
+    except ValueError as e:            # walk_schema.InvalidWalk: the patch broke the walk's structure
+        v = {"status": "FAIL", "findings": getattr(e, "findings", [{"code": "STRUCTURE", "detail": str(e)}])}
     if v["status"] != "PASS":
-        tmp.rename(out.with_suffix(".rejected.json"))
-        return {"status": "FAIL", "error": "new version failed validation", "findings": v["findings"]}
+        rejected = out.with_suffix(".rejected.json")
+        tmp.replace(rejected)
+        return {"status": "FAIL", "error": "new version failed validation", "findings": v["findings"], "rejected": str(rejected)}
     tmp.rename(out)
-    entry = {"version": version + 1, "parent": version, "file": out.name, "from": script_path.name,
+    entry = {"version": version + 1, "parent": parent, "file": out.name, "from": script_path.name,
              "sha256": hashlib.sha256(out.read_bytes()).hexdigest()[:16], "at": now_iso(),
-             "ops": [{k: op[k] for k in op if k in ("op", "phrase", "item", "chapter", "target")} for op in patch["ops"]],
+             "ops": [{k: op[k] for k in op if k in ("op", "phrase", "item", "chapter", "target", "diagram")} for op in patch["ops"]],
              "reason": patch.get("reason"), "quote": patch.get("quote"), "by": patch.get("by")}
     with open(out.parent / "changelog.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -2024,7 +2141,7 @@ def amend(script_path: Path, patch_path: Path, out: Path | None = None) -> dict:
 
 
 def cmd_amend(a):
-    r = amend(Path(a.script), Path(a.patch), Path(a.out) if a.out else None)
+    r = amend(Path(a.script), Path(a.patch), Path(a.out) if a.out else None, a.next_free)
     print(json.dumps(r, indent=1, ensure_ascii=False))
     return 0 if r["status"] == "PASS" else 1
 
@@ -2048,6 +2165,7 @@ def main(argv=None):
     source = s.add_mutually_exclusive_group(required=True)
     source.add_argument("--script"); source.add_argument("--bundle")
     s.add_argument("--port", type=int, default=DEFAULT_PORT)
+    s.add_argument("--sound", choices=["on", "off"], default="on", help="off: captions only, no voice (M in the page switches it)")
     s.add_argument("--voice", choices=VOICES); s.add_argument("--rate", type=float, default=1.0)
     s.add_argument("--no-ide", action="store_true", help="do not move IDEA (page only)")
     s.add_argument("--view", action="store_true",
@@ -2069,9 +2187,11 @@ def main(argv=None):
     s.add_argument("--run-dir"); s.set_defaults(fn=cmd_serve)
     m = sub.add_parser("amend", help="apply a patch to a walk script -> next version (+ changelog)")
     m.add_argument("--script", required=True); m.add_argument("--patch", required=True); m.add_argument("--out")
+    m.add_argument("--next-free", action="store_true",
+                   help="number the new version after the newest one in the folder, when an older version is changed")
     m.set_defaults(fn=cmd_amend)
     c = sub.add_parser("ctl", help="play|pause|continue|next|prev|next-chapter|prev-chapter|restart-chapter|goto|"
-                                   "speed|voice|ask|answer|stop|state|discuss|reload|corrections|wait")
+                                   "speed|voice|sound|ask|answer|stop|state|discuss|reload|corrections|wait")
     c.add_argument("cmd"); c.add_argument("--value"); c.add_argument("--text"); c.add_argument("--qid")
     c.add_argument("--file"); c.add_argument("--line", type=int); c.add_argument("--end", type=int)
     c.add_argument("--phrase"); c.add_argument("--by"); c.add_argument("--source", default="cli")
@@ -2080,6 +2200,7 @@ def main(argv=None):
     # CODEWALK_URL (also used by mcp_server.py) points ctl at another player, e.g. a test server
     c.add_argument("--url", default=os.environ.get("CODEWALK_URL") or f"http://127.0.0.1:{DEFAULT_PORT}/")
     c.set_defaults(fn=cmd_ctl)
+    walk_share.add_parser(sub, VOICES)                     # pack / import: exchange walks as files
     import walk_generator                                  # "New walk" from the command line (same prompt as the IDE plugin)
     walk_generator.add_parser(sub)
     a = p.parse_args(argv)
@@ -2087,7 +2208,7 @@ def main(argv=None):
         return a.fn(a)
     except (ValueError, OSError) as error:
         # Expected input/IO failures keep their machine-readable result; other exceptions propagate.
-        if a.sub not in ("export", "serve"):
+        if a.sub not in ("export", "serve", "pack", "import"):
             raise
         print(json.dumps({"status": "FAIL", "error": str(error)}, ensure_ascii=False), flush=True)
         return 1

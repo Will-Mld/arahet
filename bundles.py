@@ -312,6 +312,12 @@ def mismatch_message(prefix, data, expected_sha):
     return prefix + " " + detail + " Use a checkout with core.autocrlf=false, or a fresh clone configured that way."
 
 
+def _loads_from_outside(css, style):
+    """CSS that could fetch something: only references inside the drawing and embedded pictures are fine."""
+    return (style and ("@import" in css.lower() or "\\" in css)
+            or any(not re.match(r"\s*['\"]?\s*(?:#|data:image/)", target, re.IGNORECASE) for target in re.findall(r"url\s*\(([^)]*)", css, re.IGNORECASE)))
+
+
 def validate_svg(data):
     """Reject active SVG before it can be served or inserted into the control page."""
     try:
@@ -327,10 +333,14 @@ def validate_svg(data):
         name = element.tag.rsplit("}", 1)[-1].lower()
         if name in ("script", "foreignobject", "set") or name.startswith("animate"):
             raise BundleError("Unsafe SVG element: " + name)
+        if name == "style" and _loads_from_outside("".join(element.itertext()), True):
+            raise BundleError("Unsafe SVG: a style that loads something")
         for attribute, value in element.attrib.items():
             name = attribute.rsplit("}", 1)[-1].lower()
             if name.startswith("on") or (name == "href" and not value.startswith("#")):
                 raise BundleError("Unsafe SVG attribute: " + name)
+            if _loads_from_outside(value, name == "style"):
+                raise BundleError("Unsafe SVG: an attribute that loads something: " + name)
 
 
 def _git_file(root, project, relative):
@@ -540,6 +550,8 @@ def _project_fields(project):
 
 
 def validate_manifest(manifest):
+    if isinstance(manifest, dict) and manifest.get("format") == "codewalk-bundle-v2":
+        raise BundleError("This file holds a shared walk: add it to a project with codewalk.py import --file <it> --project <folder>")
     if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
         raise BundleError("Unknown bundle format")
     try:

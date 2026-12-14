@@ -92,6 +92,67 @@ class WalkRegressions(unittest.TestCase):
         self.assertIn("exists", result["error"])
         self.assertEqual(path.read_bytes(), before)
 
+    def test_next_free_numbers_after_the_newest_version_and_keeps_the_real_parent(self):
+        codewalk.amend(self.script, self.patch)
+        self.write("other.v9.walk.json", {**self.raw, "id": "another walk", "version": 9})
+        result = codewalk.amend(self.script, self.patch, next_free=True)
+        self.assertEqual((result["status"], result["version"], Path(result["out"]).name), ("PASS", 3, "demo.v3.walk.json"))
+        self.assertEqual(json.loads(Path(result["out"]).read_text())["parentVersion"], 1)
+        self.assertEqual(result["changelog"]["parent"], 1)
+
+    def test_a_patch_can_add_a_diagram_and_put_it_on_a_phrase(self):
+        (self.directory / "d1.puml").write_text("@startuml\n@enduml\n"); (self.directory / "d1.svg").write_text("<svg/>")
+        ops = [{"op": "add_diagram", "diagram": "d1", "title": "One", "source": "d1.puml", "svg": "d1.svg"},
+               {"op": "set_diagram", "phrase": "p2", "diagram": "d1"}]
+        result = codewalk.amend(self.script, self.write("d.json", {"ops": ops}))
+        self.assertEqual(result["status"], "PASS", result)
+        new = json.loads(Path(result["out"]).read_text())
+        self.assertEqual(new["diagrams"]["d1"], {"title": "One", "source": "d1.puml", "svg": "d1.svg"})
+        self.assertEqual(new["chapters"][0]["items"][0]["phrases"][1]["diagram"], "d1")
+        again = codewalk.amend(Path(result["out"]), self.write("d2.json", {"ops": ops[:1]}))
+        self.assertEqual(again["status"], "FAIL")
+        self.assertIn("exists", again["error"])
+
+    def test_broken_patches_fail_with_a_reason_and_write_no_version(self):
+        bad = [{"ops": [{"op": "replace_text", "phrase": "nope", "text": "x"}]}, {"ops": [{"op": "delete"}]}, {"ops": "no list"}, {},
+               {"ops": [{"op": "insert_after", "phrase": "p1", "phrases": [{"id": "p9"}]}]},
+               {"ops": [{"op": "insert_after", "phrase": "p1", "phrases": [{"id": "p2", "text": "a second p2"}]}]}]
+        for number, patch_data in enumerate(bad):
+            with self.subTest(patch=patch_data):
+                result = codewalk.amend(self.script, self.write(f"bad{number}.json", patch_data))
+                self.assertEqual(result["status"], "FAIL")
+                self.assertTrue(result["error"])
+        self.assertEqual([p.name for p in self.directory.glob("*.walk.json")], ["demo.walk.json"])
+
+    def test_continue_at_a_chapter_end_plays_a_chapter_inserted_there(self):
+        player = self.player(False)
+        started = []
+        player.async_start = lambda index, *rest: started.append(player.flat[index]["id"])
+        player.idx, player.status, player.audio_done = 1, "chapter-end", True
+        chapter = {"id": "c1a", "title": "New", "items": [{"id": "i1a", "title": "New", "phrases": [{"id": "n1", "text": "New phrase"}]}]}
+        result = codewalk.amend(self.script, self.write("c.json", {"ops": [{"op": "insert_chapter_after", "chapter": "c1", "newChapter": chapter}]}))
+        self.assertTrue(player.reload(result["out"], "test")["ok"])
+        player.command("continue", {}, "test")
+        self.assertEqual(started, ["n1"])
+
+    def test_a_place_saved_by_a_reload_is_dropped_once_the_listener_goes_elsewhere(self):
+        player = self.player(False)
+        player.resume = {"index": 2, "mode": "start", "offset": 0.0}
+        with patch.object(codewalk.consent, "decision", return_value=False):
+            player.start_phrase(0, "test")
+        player.caption_token = None
+        self.assertIsNone(player.resume)
+
+    def test_ctl_keeps_a_windows_path_when_it_runs_outside_windows(self):
+        sent = []
+        args = argparse.Namespace(cmd="reload", script="D:\\walks\\a.walk.json", url="http://127.0.0.1:1", source="test", value=None)
+        with patch.object(codewalk, "post", side_effect=lambda url, path, body: sent.append(body) or {"ok": True}), \
+             contextlib.redirect_stdout(io.StringIO()):
+            codewalk.cmd_ctl(args)
+        self.assertTrue(sent[0]["args"]["script"].endswith("D:\\walks\\a.walk.json"))
+        if codewalk.os.name != "nt":
+            self.assertEqual(sent[0]["args"]["script"], "D:\\walks\\a.walk.json")
+
     def test_narration_counts_new_cached_and_duplicate_clips(self):
         raw = copy.deepcopy(self.raw)
         raw["chapters"][0]["items"][0]["phrases"][1]["text"] = "First phrase"

@@ -165,7 +165,8 @@ chapter, faster or slower. When you press D in the page, I discuss it with you h
 ADDRESS is the address from step 7. Add `--url ADDRESS` to every `codewalk.py ctl` command. After each command,
 tell the user in one line what happened; for "where am I" use the chapter, topic and phrase from `ctl state`.
 
-On request, export with `PY codewalk.py export --script <current version> --out <file.codewalk.zip>`; add `--with-code` only if requested (fixed license allow-list), and no audio is included.
+When the user wants to give a walk to someone, or got a `.codewalk.zip` file: `PY codewalk.py pack` and `PY codewalk.py import`, see "Exchange walks" in README.md. Run both with `--check` first and tell the user what it says; add `--audio` only if the recordings were made with a paid Azure key, `--with-code` only if the user may share the code.
+For a reference bundle of a public project, export with `PY codewalk.py export --script <current version> --out <file.codewalk.zip>`; add `--with-code` only if requested (fixed license allow-list), and no audio is included.
 
 | The user says | Run |
 |---|---|
@@ -174,6 +175,7 @@ On request, export with `PY codewalk.py export --script <current version> --out 
 | next / back | `ctl next`, `ctl prev` (a phrase); `ctl next-chapter`, `ctl prev-chapter`, `ctl restart-chapter` |
 | go to a chapter or topic | `PY codewalk.py outline --script <walks[].path>` to find the phrase id, then `ctl goto --phrase <id>` |
 | faster / slower | `ctl speed --value <0.5 to 2.0>` |
+| voice on / off | `ctl sound --value on`, `ctl sound --value off` (text only) |
 | another walk, including `ignite` | `PY bootstrap.py stop`, then step 7 with that walk; give the new address |
 | stop | `PY bootstrap.py stop` |
 | what is set up | `PY bootstrap.py check` |

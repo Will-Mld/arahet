@@ -17,8 +17,9 @@ Stay with my running codewalk walk and keep it correct while I listen.
 4. **Amend.** Write the agreed change as a patch file and apply it:
    `python3 codewalk.py amend --script <current version> --patch <patch.json>`.
    It writes the next version beside the current one, validates it, never overwrites a file, and adds a line to
-   `changelog.jsonl`. Put my words in `quote` and the reason in `reason`.
-5. **Reload.** `python3 codewalk.py ctl reload --script <new version>`. My place is mapped onto the new version;
+   `changelog.jsonl`. If a newer version exists already, add `--next-free`. Put my words in `quote` and the reason in `reason`.
+5. **Reload.** `python3 codewalk.py ctl reload --script <new version>`. For a player on Windows, give the Windows path
+   (`D:\...`), also from WSL. My place is mapped onto the new version;
    changed phrases are played again; earlier corrections can be replayed first. Then tell me to press Continue.
 
 Patch operations (in `ops`, applied in order):
@@ -33,8 +34,12 @@ Patch operations (in `ops`, applied in order):
   {"op": "insert_item_after", "item": "c3.i1", "newItem": {"id": "c3.i1a", "title": "...", "phrases": []}},
   {"op": "insert_chapter_after", "chapter": "c3", "newChapter": {"id": "c3a", "title": "...", "items": []}},
   {"op": "delete", "phrase": "c3.p4"},
-  {"op": "retitle", "target": "c3.i1", "title": "new title"}
+  {"op": "retitle", "target": "c3.i1", "title": "new title"},
+  {"op": "add_diagram", "diagram": "d7", "title": "...", "source": "assets/d7.puml", "svg": "assets/svg/d7.svg"},
+  {"op": "set_diagram", "phrase": "c3.p2", "diagram": "d7", "diagramComponents": ["alias"]}
  ]}
 ```
+
+A new diagram's source and SVG must exist before `amend`; a diagram that exists is never replaced, so use a new id.
 
 Keep unchanged phrases' ids; give new phrases new ids. Never edit a version file in place.

@@ -153,7 +153,8 @@ svg .cw-comp-line { stroke: #2563eb !important; stroke-width: 2.5 !important; } 
     <button id="bDiscuss" title="Stop and discuss in your session (D). Text in the question box is sent as a note.">✋ Stop &amp; discuss</button>
     <span class="spacer"></span>
     <label>Speed <select id="speed"><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option></select></label>
-    <label>Voice <select id="voice"></select></label>
+    <label title="Voice on or off (M). Off: the text shows and moves on by itself, and no text goes to Azure Speech"><input type="checkbox" id="sound" checked> Voice</label>
+    <select id="voice" aria-label="Voice" title="Whose voice"></select>
     <label title="Safe: IDEA moves only while IDEA is in front, so typing in another window never lands in code">IDEA follows
       <select id="follow"><option value="safe">when IDEA is in front</option><option value="always">always (takes focus)</option></select></label>
     <label title="What to do when IDEA is not running">If IDEA is closed
@@ -305,7 +306,12 @@ function setState(s) {
   if (!s) return;
   state = s;
   const azureAllowed = s.consent && s.consent.azure === true;
-  const privacy = azureAllowed ? '' : 'Narration is off. Captions advance automatically. To turn narration on: bootstrap.py consent --azure yes.';
+  if (s.sound === false && cur.kind !== null) {                          // the voice was switched off: the phrase goes on as text
+    cur = {kind: null, token: cur.token, phraseId: cur.phraseId}; phraseClip = null; reconnectClip = false;
+    if (!audio.paused) audio.pause();
+  }
+  $('sound').checked = s.sound !== false; $('voice').disabled = s.sound === false;
+  const privacy = azureAllowed || s.soundReady || s.sound === false ? '' : 'Narration is off. Captions advance automatically. To turn narration on: bootstrap.py consent --azure yes.';
   if ($('privacyNotice').textContent !== privacy) $('privacyNotice').textContent = privacy;
   $('talk').disabled = $('dTalk').disabled = !azureAllowed;
   if (s.soundPage === PAGE_ID) soundClaim = 0;
@@ -993,6 +999,7 @@ function runDiscussTest() {
   setTimeout(() => rep('after-send'), 10500);
 }
 $('speed').onchange = e => cmd('speed', {value: e.target.value});
+$('sound').onchange = e => cmd('sound', {value: e.target.checked ? 'on' : 'off'});
 $('voice').onchange = e => cmd('voice', {value: e.target.value});
 $('follow').onchange = e => cmd('ide-follow', {value: e.target.value});
 $('idestart').onchange = e => cmd('ide-start-mode', {value: e.target.value});
@@ -1009,6 +1016,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'q' || e.key === 'Q') { e.preventDefault(); askClaudeConsent(); $('qtext').focus(); }
   else if (e.key === 'd' || e.key === 'D') { e.preventDefault(); openDiscuss('d-key'); }
   else if (e.key === 'z' || e.key === 'Z') { e.preventDefault(); $('zoomFocus').click(); }
+  else if (e.key === 'm' || e.key === 'M') { e.preventDefault(); $('sound').click(); }
   else if (e.key === 't' || e.key === 'T') { e.preventDefault(); toggleToc(); }
   else if (e.key === ']') { e.preventDefault(); cmd('next-item'); }
   else if (e.key === '[') { e.preventDefault(); cmd('prev-item'); }

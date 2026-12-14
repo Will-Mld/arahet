@@ -22,8 +22,8 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"command": {"type": "string", "enum": CONTROL}}, "required": ["command"]}},
     {"name": "codewalk_goto", "description": "Jump to a phrase id from the walk script (for example c3.p1) and play it.",
      "inputSchema": {"type": "object", "properties": {"phrase": {"type": "string"}}, "required": ["phrase"]}},
-    {"name": "codewalk_settings", "description": "Change playback speed (0.5-2.0) and/or the narrator voice.",
-     "inputSchema": {"type": "object", "properties": {"speed": {"type": "number"}, "voice": {"type": "string"}}}},
+    {"name": "codewalk_settings", "description": "Change playback speed (0.5-2.0) and/or the narrator voice, or switch the voice on or off.",
+     "inputSchema": {"type": "object", "properties": {"speed": {"type": "number"}, "voice": {"type": "string"}, "sound": {"type": "boolean"}}}},
     {"name": "codewalk_ask", "description": "Ask a question at the current position; playback pauses.",
      "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}},
     {"name": "codewalk_answer", "description": "Answer a question by id. The answer is spoken; an optional code pointer moves IDEA and the page.",
@@ -72,7 +72,9 @@ def call(name, a):
             out["speed"] = cmd("speed", {"value": a["speed"]})
         if "voice" in a:
             out["voice"] = cmd("voice", {"value": a["voice"]})
-        return out or {"ok": False, "error": "give speed and/or voice"}
+        if "sound" in a:
+            out["sound"] = cmd("sound", {"value": "on" if a["sound"] else "off"})
+        return out or {"ok": False, "error": "give speed, voice or sound"}
     if name == "codewalk_ask":
         return cmd("ask", {"text": a["text"]})
     if name == "codewalk_answer":

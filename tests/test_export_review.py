@@ -217,14 +217,16 @@ class ReviewFixes(unittest.TestCase):
         finally:
             server.shutdown(); server.server_close(); thread.join(timeout=5)
 
-    def test_e01_svg_headers_are_restricted_without_a_main_page_csp(self):
+    def test_e01_svg_headers_are_restricted_and_the_page_loads_nothing_from_outside(self):
         with self.server() as (url, _, nodelay):
             headers, _ = self.http_response(url, "/diagram/d.svg")
             self.assertEqual(headers["content-security-policy"],
                              "default-src 'none'; style-src 'unsafe-inline'; img-src data:")
             self.assertEqual(headers["x-content-type-options"], "nosniff")
             headers, _ = self.http_response(url, "/")
-            self.assertNotIn("content-security-policy", headers)
+            policy = headers["content-security-policy"]            # inline script stays allowed: the page is one file
+            self.assertTrue(policy.startswith("default-src 'self'; script-src 'self' 'unsafe-inline'"))
+            self.assertNotIn("http", policy)
         self.assertTrue(all(nodelay))
 
     def http_response(self, url, path):

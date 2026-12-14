@@ -118,8 +118,8 @@
        ],
        "code": {
         "file": "codewalk.py",
-        "start": 591,
-        "end": 602,
+        "start": 609,
+        "end": 620,
         "anchor": "class Player:"
        }
       },
@@ -133,8 +133,8 @@
        ],
        "code": {
         "file": "page.html",
-        "start": 860,
-        "end": 863,
+        "start": 866,
+        "end": 869,
         "anchor": "case 'pause': if (cur.kind"
        }
       },
@@ -147,8 +147,8 @@
        ],
        "code": {
         "file": "codewalk.py",
-        "start": 378,
-        "end": 390,
+        "start": 396,
+        "end": 408,
         "anchor": "def clip_paths("
        }
       },
@@ -161,8 +161,8 @@
        ],
        "code": {
         "file": "codewalk.py",
-        "start": 573,
-        "end": 589,
+        "start": 591,
+        "end": 607,
         "anchor": "def navigate_ide("
        }
       },
@@ -175,8 +175,8 @@
        ],
        "code": {
         "file": "codewalk.py",
-        "start": 1405,
-        "end": 1420,
+        "start": 1484,
+        "end": 1499,
         "anchor": "def helper_context("
        }
       },
@@ -234,8 +234,8 @@
        ],
        "code": {
         "file": "codewalk.py",
-        "start": 134,
-        "end": 150,
+        "start": 135,
+        "end": 151,
         "anchor": "def load_script("
        }
       },
@@ -257,8 +257,8 @@
        ],
        "code": {
         "file": "codewalk.py",
-        "start": 248,
-        "end": 269,
+        "start": 249,
+        "end": 270,
         "anchor": "def diagram_components("
        }
       },
@@ -271,8 +271,8 @@
        ],
        "code": {
         "file": "codewalk.py",
-        "start": 159,
-        "end": 191,
+        "start": 160,
+        "end": 192,
         "anchor": "def validate("
        }
       },
@@ -307,8 +307,8 @@
        ],
        "code": {
         "file": "codewalk.py",
-        "start": 979,
-        "end": 1006,
+        "start": 1049,
+        "end": 1080,
         "anchor": "def start_phrase("
        }
       },
@@ -322,8 +322,8 @@
        ],
        "code": {
         "file": "codewalk.py",
-        "start": 1036,
-        "end": 1075,
+        "start": 1105,
+        "end": 1144,
         "anchor": "def advance("
        }
       },
@@ -336,8 +336,8 @@
        ],
        "code": {
         "file": "codewalk.py",
-        "start": 1207,
-        "end": 1214,
+        "start": 1281,
+        "end": 1288,
         "anchor": "if cmd == \"stop-answer\""
        }
       },
@@ -351,8 +351,8 @@
        ],
        "code": {
         "file": "codewalk.py",
-        "start": 935,
-        "end": 947,
+        "start": 957,
+        "end": 969,
         "anchor": "def save_position("
        }
       }
@@ -386,8 +386,8 @@
        ],
        "code": {
         "file": "codewalk.py",
-        "start": 1278,
-        "end": 1289,
+        "start": 1357,
+        "end": 1368,
         "anchor": "def discuss("
        }
       },
@@ -410,8 +410,8 @@
        ],
        "code": {
         "file": "codewalk.py",
-        "start": 1946,
-        "end": 1975,
+        "start": 2031,
+        "end": 2066,
         "anchor": "def apply_patch("
        }
       },
@@ -424,8 +424,8 @@
        ],
        "code": {
         "file": "codewalk.py",
-        "start": 1993,
-        "end": 2023,
+        "start": 2088,
+        "end": 2140,
         "anchor": "def amend("
        }
       },
@@ -438,8 +438,8 @@
        ],
        "code": {
         "file": "codewalk.py",
-        "start": 1290,
-        "end": 1319,
+        "start": 1369,
+        "end": 1398,
         "anchor": "def reload("
        }
       },
@@ -453,8 +453,8 @@
        ],
        "code": {
         "file": "codewalk.py",
-        "start": 1365,
-        "end": 1386,
+        "start": 1444,
+        "end": 1465,
         "anchor": "def continue_after_discussion("
        }
       }

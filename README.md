@@ -62,7 +62,7 @@ Three windows work together:
 
 | Window | What you do there |
 |---|---|
-| **The page in your browser** (the player) | Listen. It shows what is being said: the caption, the code, the schema with the named parts framed. Play and Pause (Space), next and previous, the contents, the speed. **Q** asks a question at the current place; **D** stops the walk to discuss it. |
+| **The page in your browser** (the player) | Listen. It shows what is being said: the caption, the code, the schema with the named parts framed. Play and Pause (Space), next and previous, the contents, the speed, the voice on or off (**M**). **Q** asks a question at the current place; **D** stops the walk to discuss it. |
 | **Your coding agent** (the one that set codewalk up: Codex, Claude Code or Copilot) | The console. Ask it in plain words: "start the design walk", "stop", "go to the chapter on modules", "slower", "where am I?". When you press D in the page, it discusses the point with you, amends the walk into a new version, and the page continues where you were. While it waits, the page shows "The session is listening for questions and Stop & discuss notes." or, with an answer helper, adds "the session is listening too." |
 | **IntelliJ IDEA** (optional) | Opens each file at the line being spoken about. |
 
@@ -72,9 +72,37 @@ The agent needs nothing special for this: [README-r.md](README-r.md) tells it wh
 with the editor following, a floating diagram, questions and new walks. Its **Open Sample Walk…** gives you the
 [starter kit](starter/README.md): a small project with a walk that plays at once, and how to get the other walks.
 
-## Export
+## Exchange walks
 
-A bundle holds one walk version, its diagrams, and a project reference pinned by commit and source-file checksums;
+To give a walk to someone who only listens, put it into one file. They add it to their project and press Play:
+
+```
+python3 codewalk.py pack --script walks/my-walk/my-walk.walk.json --out my-walk.codewalk.zip --audio --with-code
+python3 codewalk.py import --file my-walk.codewalk.zip --project <their project>
+```
+
+In the [IDEA plugin](https://github.com/Will-Mld/idea-codewalk) the same is **⇅ › Export This Walk… / Import a Walk…**.
+
+- **Always in the file:** the walk, its diagrams, the project's name, its Git address and the commit. Not in it: your
+  requests and agent notes, questions and answers, keys, absolute paths, or any field of the walk that the player doesn't show.
+- **`--audio`** adds the voice recordings that exist; the listener then needs no Azure key. `--make-audio` also records the
+  missing phrases, `--new-audio` all of them again (both send text to Azure Speech under your key). Share recordings only if
+  they were made with a paid key: after a free one, use `--new-audio`; the file says that the voice is synthetic.
+- **`--with-code`** adds the code files the walk shows, for listeners who don't have the project. Include them only if you may
+  share them; the project's license file goes along. `--check` shows what the file would hold and writes nothing.
+- **Import** checks every file in it (names, sizes, checksums), never overwrites anything, and adds nothing if a check
+  fails. The walk shows the project's own code if it is the same, else the code in the file, kept under `walks/<name>/code`.
+  `--check` shows the plan first. Import walks only from people you trust: build tools and coding agents may read files
+  that came with one (the import lists them under `active`).
+- **A walk of the same name** is kept beside the new one (`walks/<name>-v<n>`). `--check` then lists it under `existing`; `--replace <token>`
+  (the token from that answer) moves the old walk whole to `walks/.replaced/<name>-<UTC time>` and puts the new one in its place. Nothing is deleted, and
+  it is refused if the old walk changed since the check.
+- **`--progress-file <file>`** (with `pack`) rewrites that file with `{done, total, leftSec}` while phrases are recorded; `--check` gives `estimateMissingSec` and `estimateAllSec`.
+
+## Export a reference bundle
+
+For a walk of a public project there is also a stricter format, which pins the project by commit and can be played
+without importing it. A bundle holds one walk version, its diagrams, and a project reference pinned by commit and source-file checksums;
 local-only projects need a matching `--project-root` when played. It contains no audio and no source code by default.
 `--with-code` adds whole referenced files only for recognized Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause or ISC
 licenses, with the license, NOTICE if present, and attribution; other licenses produce a reference bundle
