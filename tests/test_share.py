@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from unittest.mock import patch
 import urllib.error
 import urllib.request
@@ -309,8 +310,28 @@ class Share(Base):
             d.mkdir(parents=True); (d / "x.txt").write_text("x")
         for d in (old, other):
             os.utime(d, (time.time() - 7200,) * 2)
+        walk_share.import_walk(self.file, listener, check=True)
+        self.assertEqual((old.exists(), new.exists(), other.exists()), (True, True, True))     # a look deletes nothing
         walk_share.import_walk(self.file, listener)
         self.assertEqual((old.exists(), new.exists(), other.exists()), (False, True, True))
+
+    def test_a_file_that_appears_during_the_export_is_kept(self):
+        real = walk_share._check_manifest                                                     # the last step before the file gets its name
+        def then_someone_writes(manifest):
+            real(manifest); self.file.write_text("someone else's")
+        with mock.patch.object(walk_share, "_check_manifest", then_someone_writes), self.assertRaisesRegex(bundles.BundleError, "exists already"):
+            walk_share.pack(self.script, self.file, code=True)
+        self.assertEqual(self.file.read_text(), "someone else's")
+        self.assertEqual([p.name for p in self.file.parent.glob("*.part")] + [p.name for p in self.file.parent.glob(".*.part")], [])
+        with mock.patch.object(walk_share.os, "replace", side_effect=OSError("no")), self.assertRaises(OSError):
+            self.file.unlink(); walk_share.pack(self.script, self.file, code=True)
+        self.assertFalse(self.file.exists())                                                  # no empty file is left either
+
+    def test_files_that_something_acts_on(self):
+        for path in ("CLAUDE.md", "docs/Agents.MD", ".mcp.json", ".github/workflows/x.yml", "a/.cursor/rules.md", "build.gradle.kts", "x/deploy.SH", "Dockerfile"):
+            self.assertTrue(walk_share.is_active(path), path)
+        for path in ("notes/example.md", "src/Main.java", "docs/claude-notes.md", "a.b/c.txt"):
+            self.assertFalse(walk_share.is_active(path), path)
 
     def test_a_walk_at_the_projects_root_travels(self):
         self.raw["project"]["root"] = "."; script = self.author / "top.walk.json"; script.write_text(json.dumps(self.raw))
@@ -521,6 +542,28 @@ class Replace(Base):
             (tour / f"tour.v{version}.walk.json").write_text(json.dumps(dict(raw, version=version)), encoding="utf-8")
         there = walk_share.import_walk(newer, listener, check=True)["existing"]
         self.assertEqual((there["version"], there["versions"]), (12, list(range(12, 0, -1))))
+
+    def test_replace_notices_a_change_that_keeps_size_and_time(self):
+        listener, first, newer = self.two()
+        tour = next((listener / "walks" / "tour").glob("*.walk.json")); token = walk_share.import_walk(newer, listener, check=True)["existing"]["token"]
+        st, text = tour.stat(), tour.read_text(encoding="utf-8")
+        changed = text.replace("First phrase", "Fjrst phrase", 1); self.assertNotEqual(text, changed)
+        tour.write_text(changed, encoding="utf-8", newline=""); os.utime(tour, ns=(st.st_atime_ns, st.st_mtime_ns))
+        with self.assertRaisesRegex(bundles.BundleError, "has changed since you were asked"):
+            walk_share.import_walk(newer, listener, replace=token)
+        self.assertEqual(tour.read_text(encoding="utf-8"), changed)
+
+    def test_a_change_during_the_move_puts_the_old_walk_back(self):
+        listener, first, newer = self.two(); tour = listener / "walks" / "tour"
+        token, real = walk_share.import_walk(newer, listener, check=True)["existing"]["token"], os.rename
+        def slow(a, b):
+            if Path(a) == tour:
+                (tour / "notes.txt").write_text("written in the last moment")
+            real(a, b)
+        with mock.patch.object(walk_share, "_rename", slow), self.assertRaisesRegex(bundles.BundleError, "has changed since you were asked"):
+            walk_share.import_walk(newer, listener, replace=token)
+        self.assertEqual((tour / "notes.txt").read_text(), "written in the last moment")
+        self.assertFalse((listener / "walks" / ".replaced").exists())
 
     def test_replace_is_refused_when_the_old_walk_changed_after_the_question(self):
         listener, first, newer = self.two()

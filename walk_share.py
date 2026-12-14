@@ -13,6 +13,7 @@ that the walk points to. It runs nothing from the file.
 from __future__ import annotations
 
 import copy
+import hashlib
 import io
 from datetime import datetime, timezone
 import json
@@ -38,10 +39,18 @@ PAPERS = bundles.LICENSE_NAMES + bundles.NOTICE_NAMES
 STAGING = re.compile(r"\.codewalk-import-[0-9a-f]{12}")
 REPLACED = ".replaced"                           # walks/.replaced/: where a walk goes that the user chose to replace; nothing scans it
 _rename = os.rename                              # one place for every move of a folder (tests make it fail)
-# files that a build tool or a coding agent may act on by itself: the listener is told when the code has some
+# files that a build tool, the CI or a coding agent may act on by itself: the listener is told when the code has some. The IDEA
+# plugin asks with the same list when an agent wants to create such a file (WalkChanger.java; its checks compare the two)
 ACTIVE = {"build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml", "package.json", "makefile",
-          "build.xml", "cmakelists.txt", "cargo.toml", "pyproject.toml", "setup.py", "conftest.py",
-          "claude.md", "agents.md", "gemini.md", "skill.md", "copilot-instructions.md"}
+          "build.xml", "cmakelists.txt", "cargo.toml", "pyproject.toml", "setup.py", "conftest.py", "jenkinsfile", "dockerfile",
+          "gradlew", "mvnw", "claude.md", "agents.md", "gemini.md", "skill.md", "copilot-instructions.md"}
+ACTIVE_KINDS = (".gradle", ".gradle.kts", ".sh", ".bat", ".cmd", ".ps1")
+
+
+def is_active(path: str) -> bool:
+    """Whether something may act on this file by itself: a known name or kind, or anything in a folder or file that starts with a dot."""
+    name = path.split("/")[-1].lower()
+    return name in ACTIVE or name.endswith(ACTIVE_KINDS) or any(part.startswith(".") for part in path.split("/"))
 
 
 # ----------------------------------------------------------------------------- recordings beside a walk
@@ -252,14 +261,24 @@ def pack(script, out=None, project_root=None, voice=None, audio=False, make_audi
         if force:
             os.replace(draft, out)
         else:
-            os.rename(draft, out) if not out.exists() else _exists(out)
+            _publish(draft, out)
     finally:
         draft.unlink(missing_ok=True)
     return {**summary, "out": str(out), "bytes": out.stat().st_size, "audio": len(clips), "code": manifest["codeIncluded"]}
 
 
-def _exists(path):
-    raise BundleError(f"{path} exists already")
+def _publish(draft: Path, out: Path) -> None:
+    """Gives the finished file its name if nothing has that name. The name is taken in one step that fails if a file is there:
+    a rename alone overwrites, on Linux, a file that another program made after a look at the folder."""
+    try:
+        out.open("xb").close()
+    except FileExistsError:
+        raise BundleError(f"{out} exists already") from None
+    try:
+        os.replace(draft, out)
+    except OSError:
+        out.unlink(missing_ok=True)                      # only the empty file from above
+        raise
 
 
 def _progress(path, done: int, total: int) -> None:
@@ -449,7 +468,7 @@ def _clean_up(walks: Path) -> None:
 
 
 def _folder_token(folder: Path) -> str:
-    """A short fingerprint of what is in a folder (names, sizes, times; links are not followed): if it differs, the folder changed."""
+    """A short fingerprint of what is in a folder (names, sizes, times, contents; links are not followed): if it differs, the folder changed."""
     seen = []
     for here, dirs, names in os.walk(folder, followlinks=False):
         dirs.sort()
@@ -458,9 +477,16 @@ def _folder_token(folder: Path) -> str:
             try:
                 st = path.lstat()
             except OSError:
-                seen.append((path.relative_to(folder).as_posix(), -1, -1, -1))
+                seen.append((path.relative_to(folder).as_posix(), -1, -1, -1, ""))
                 continue
-            seen.append((path.relative_to(folder).as_posix(), st.st_size, st.st_mtime_ns, st.st_mode))
+            content = ""
+            if stat.S_ISREG(st.st_mode):
+                try:
+                    with path.open("rb") as file:
+                        content = hashlib.file_digest(file, "sha256").hexdigest() if hasattr(hashlib, "file_digest") else digest(file.read())
+                except OSError:
+                    content = "unreadable"
+            seen.append((path.relative_to(folder).as_posix(), st.st_size, st.st_mtime_ns, st.st_mode, content))
     return digest(json.dumps(seen).encode("utf-8"))[:32]
 
 
@@ -514,6 +540,12 @@ def _swap(walks: Path, name: str, staging: Path, token: str) -> str:
                 if attempt == 2:
                     raise _replace_refused(error, f"walks/{name}") from error
                 time.sleep(0.3)
+        if _folder_token(kept) != token:                 # someone wrote to it between the check above and the move
+            try:
+                _rename(kept, old)
+            except OSError as error:
+                raise BundleError(f"walks/{name} changed while it was being replaced, and it could not be moved back. It is in walks/{REPLACED}/{kept.name}") from error
+            raise BundleError(f"walks/{name} has changed since you were asked. Import the file again")
         try:
             for attempt in range(10):
                 try:
@@ -557,7 +589,8 @@ def import_walk(file, project, check=False, expect=None, replace=None) -> dict:
             "projectName": manifest["project"]["name"], "different": [], "active": [], "sha256": checksum, "existing": None}
 
     if walks.is_dir():                                   # the same walk again: say where it is instead of a second copy
-        _clean_up(walks)
+        if not check:
+            _clean_up(walks)                             # a look deletes nothing
         for old in sorted(walks.glob(name + "*/*.walk.json")):
             if _inside(walks, old) and _is_here(old, project, walk, data, manifest):
                 return {**info, "already": True, "walk": str(old), "folder": f"walks/{old.parent.name}", "code": "unchanged"}
@@ -578,7 +611,7 @@ def import_walk(file, project, check=False, expect=None, replace=None) -> dict:
         root, code = best[0], "project" if files else "none"
     elif manifest["codeIncluded"]:
         root, code = "code", "file"
-        info["active"] = sorted(p for p in (f["path"] for f in files) if p.split("/")[-1].lower() in ACTIVE or any(part.startswith(".") for part in p.split("/")))
+        info["active"] = sorted(f["path"] for f in files if is_active(f["path"]))
     elif not best[1]["missing"]:
         root, code = best[0], "project"
         info["different"] = best[1]["different"]
